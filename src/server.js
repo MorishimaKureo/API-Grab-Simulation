@@ -1,8 +1,10 @@
 // src/server.js
 import express from "express";
+import jwt from "jsonwebtoken";
+import env from "dotenv";
+env.config();
 import { MENU_TABUH_NGOPI } from "./data/menu.js";
 import { dummyGrabOrders, buatPesananGrabResmi } from "./data/orders.js";
-
 const app = express();
 const PORT = process.env.PORT || 3001;
 
