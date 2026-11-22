@@ -1,15 +1,44 @@
 // src/server.js
 import express from "express";
-import jwt from "jsonwebtoken";
 import env from "dotenv";
-env.config();
 import { MENU_TABUH_NGOPI } from "./data/menu.js";
 import { dummyGrabOrders, buatPesananGrabResmi } from "./data/orders.js";
+import tokenManager from "./security/token-manager.js";
 const app = express();
 const PORT = process.env.PORT || 3001;
+env.config();
 
 // Middleware agar Express bisa membaca data JSON
 app.use(express.json());
+
+const requireAuthorization = (req, res, next) => {
+  const accessToken = process.env.ACCESS_TOKEN;
+
+  if (!accessToken) {
+    return res.status(500).json({
+      message: "ACCESS_TOKEN belum dikonfigurasi di environment.",
+    });
+  }
+
+  const authorization = req.get("authorization") || "";
+  const [scheme, token, ...extraParts] = authorization.trim().split(/\s+/);
+
+  if (
+    scheme?.toLowerCase() !== "bearer" ||
+    !token ||
+    extraParts.length > 0 ||
+    !tokenManager.verifyAccessToken(token, accessToken)
+  ) {
+    return res.status(401).json({
+      code: 401,
+      message: "Unauthorized. Gunakan Authorization: Bearer <access_token>.",
+    });
+  }
+
+  return next();
+};
+
+app.use("/grabfood", requireAuthorization);
 
 // Tes rute utama
 app.get("/", (req, res) => {
