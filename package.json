@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "generate-token": "node src/security/generate-access-token.js"
+    "generate-token": "node src/security/generate-access-token.js",
+    "test:api": "node scripts/test-api.js"
   },
   "keywords": [],
   "author": "",
