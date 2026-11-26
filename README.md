@@ -33,6 +33,28 @@ npm start
 
 Server berjalan di `http://localhost:3001` secara default. Port dapat diubah dengan mengatur variabel `PORT` di `.env`.
 
+## Menjalankan test API
+
+Jalankan server di satu terminal:
+
+```bash
+npm start
+```
+
+Di terminal lain, jalankan script pengujian:
+
+```bash
+npm run test:api
+```
+
+Script menggunakan `ACCESS_TOKEN` dari `.env` dan menguji health check, authorization, menu, serta alur pembuatan, pembacaan, dan perubahan status pesanan. Untuk server di alamat lain, atur `API_BASE_URL`, misalnya:
+
+```bash
+API_BASE_URL=http://localhost:3001 npm run test:api
+```
+
+Test membuat satu pesanan simulasi dan mengubah statusnya menjadi `PROCESSING`. Pesanan disimpan di memori dan tidak mengubah data permanen.
+
 ## Authorization
 
 Semua endpoint `/grabfood` membutuhkan access token. Kirimkan token di header:
