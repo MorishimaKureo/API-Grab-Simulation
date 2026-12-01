@@ -1,6 +1,12 @@
-import { randomBytes } from "node:crypto";
+import "dotenv/config";
+import tokenManager from "./token-manager.js";
 
-const accessToken = randomBytes(32).toString("base64url");
+const secret = process.env.JWT_SECRET;
 
-console.log(`Generated access token: ${accessToken}`);
-console.log("Set this value as ACCESS_TOKEN in your .env file.");
+if (!secret) {
+  console.error("JWT token generation failed: JWT_SECRET is not set in the environment or .env file.");
+  process.exit(1);
+}
+
+const accessToken = tokenManager.generateAccessToken({ sub: "api-client" }, secret, "1h");
+console.log(`Generated access token (valid for 1 hour): ${accessToken}`);

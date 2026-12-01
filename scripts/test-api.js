@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import "dotenv/config";
 
-const accessToken = process.env.ACCESS_TOKEN;
+let accessToken;
+let apiKey;
 const baseUrl = (process.env.API_BASE_URL || `http://localhost:${process.env.PORT || 3001}`)
   .replace(/\/+$/, "");
 
-if (!accessToken) {
-  console.error("API test failed: ACCESS_TOKEN is not set in the environment or .env file.");
+if (!process.env.CLIENT_ID || !process.env.CLIENT_SECRET) {
+  console.error("API test failed: CLIENT_ID and CLIENT_SECRET must be set in the environment or .env file.");
   process.exit(1);
 }
 
@@ -15,6 +16,7 @@ async function request(path, { authorized = true, ...options } = {}) {
 
   if (authorized) {
     headers.set("Authorization", `Bearer ${accessToken}`);
+    headers.set("x-api-key", apiKey);
   }
 
   if (options.body !== undefined) {
@@ -50,6 +52,22 @@ async function check(label, path, options, expectedStatus, validate) {
 }
 
 async function run() {
+  const auth = await check("Obtain access token", "/auth/token", {
+    authorized: false,
+    method: "POST",
+    body: JSON.stringify({
+      client_id: process.env.CLIENT_ID,
+      client_secret: process.env.CLIENT_SECRET,
+    }),
+  }, 200, (data) => {
+    assert.equal(data.token_type, "Bearer");
+    assert.equal(data.expires_in, 3600);
+    assert.ok(data.access_token);
+    assert.ok(data.api_key);
+  });
+  accessToken = auth.access_token;
+  apiKey = auth.api_key;
+
   await check("Public health check", "/", { authorized: false }, 200);
   await check("Reject missing authorization", "/grabfood/menu", { authorized: false }, 401);
 

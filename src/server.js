@@ -1,37 +1,69 @@
 // src/server.js
 import express from "express";
-import env from "dotenv";
+import "dotenv/config";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { MENU_TABUH_NGOPI } from "./data/menu.js";
 import { dummyGrabOrders, buatPesananGrabResmi } from "./data/orders.js";
 import tokenManager from "./security/token-manager.js";
 const app = express();
 const PORT = process.env.PORT || 3001;
-env.config();
 
 // Middleware agar Express bisa membaca data JSON
 app.use(express.json());
 
-const requireAuthorization = (req, res, next) => {
-  const accessToken = process.env.ACCESS_TOKEN;
+const safeEqual = (provided, configured) => {
+  if (typeof provided !== "string" || typeof configured !== "string") return false;
+  const providedBuffer = Buffer.from(provided);
+  const configuredBuffer = Buffer.from(configured);
+  return providedBuffer.length === configuredBuffer.length &&
+    timingSafeEqual(providedBuffer, configuredBuffer);
+};
 
-  if (!accessToken) {
+app.post("/auth/token", (req, res) => {
+  const { JWT_SECRET: jwtSecret, CLIENT_ID: clientId, CLIENT_SECRET: clientSecret } = process.env;
+  const apiKey = process.env.API_KEY;
+  if (!jwtSecret || !clientId || !clientSecret || !apiKey) {
+    return res.status(500).json({ message: "Konfigurasi JWT_SECRET, CLIENT_ID, CLIENT_SECRET, dan API_KEY wajib diatur." });
+  }
+
+  const { client_id: providedId, client_secret: providedSecret } = req.body || {};
+  if (!safeEqual(providedId, clientId) || !safeEqual(providedSecret, clientSecret)) {
+    return res.status(401).json({ code: 401, message: "Client credentials tidak valid." });
+  }
+
+  const accessToken = tokenManager.generateAccessToken({ sub: clientId, jti: randomBytes(16).toString("hex") }, jwtSecret, "1h");
+  return res.status(200).json({
+    access_token: accessToken,
+    token_type: "Bearer",
+    expires_in: 3600,
+    api_key: apiKey,
+  });
+});
+
+const requireAuthorization = (req, res, next) => {
+  const jwtSecret = process.env.JWT_SECRET;
+
+  const apiKey = process.env.API_KEY;
+  if (!jwtSecret || !apiKey) {
     return res.status(500).json({
-      message: "ACCESS_TOKEN belum dikonfigurasi di environment.",
+      message: "JWT_SECRET dan API_KEY wajib dikonfigurasi di environment.",
     });
   }
 
   const authorization = req.get("authorization") || "";
+  const providedApiKey = req.get("x-api-key") || "";
   const [scheme, token, ...extraParts] = authorization.trim().split(/\s+/);
 
   if (
     scheme?.toLowerCase() !== "bearer" ||
     !token ||
     extraParts.length > 0 ||
-    !tokenManager.verifyAccessToken(token, accessToken)
+    !safeEqual(providedApiKey, apiKey) ||
+    !tokenManager.verifyAccessToken(token, jwtSecret)
   ) {
     return res.status(401).json({
       code: 401,
-      message: "Unauthorized. Gunakan Authorization: Bearer <access_token>.",
+      message: "Unauthorized. Kirim JWT Bearer dan header x-api-key yang valid.",
     });
   }
 
