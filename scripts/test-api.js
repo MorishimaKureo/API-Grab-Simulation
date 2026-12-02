@@ -1,20 +1,52 @@
 import assert from "node:assert/strict";
 import "dotenv/config";
 
-const accessToken = process.env.ACCESS_TOKEN;
+let cachedAccessToken;
+let accessTokenExpiresAt = 0;
 const baseUrl = (process.env.API_BASE_URL || `http://localhost:${process.env.PORT || 3001}`)
   .replace(/\/+$/, "");
+const scope = process.env.SCOPE || "food.partner_api";
 
-if (!accessToken) {
-  console.error("API test failed: ACCESS_TOKEN is not set in the environment or .env file.");
+if (!process.env.CLIENT_ID || !process.env.CLIENT_SECRET) {
+  console.error("API test failed: CLIENT_ID and CLIENT_SECRET must be set in the environment or .env file.");
   process.exit(1);
+}
+
+async function getAccessToken() {
+  if (cachedAccessToken && accessTokenExpiresAt > Date.now()) {
+    return `Bearer ${cachedAccessToken}`;
+  }
+
+  const response = await fetch(`${baseUrl}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: process.env.CLIENT_ID,
+      client_secret: process.env.CLIENT_SECRET,
+      grant_type: "client_credentials",
+      scope,
+    }),
+  });
+  const data = await response.json();
+  assert.equal(
+    response.status,
+    200,
+    `Obtain access token: expected HTTP 200, received ${response.status}: ${JSON.stringify(data)}`
+  );
+  assert.equal(data.token_type, "Bearer");
+  assert.equal(data.expires_in, 3600);
+  assert.ok(data.access_token);
+
+  cachedAccessToken = data.access_token;
+  accessTokenExpiresAt = Date.now() + Math.max(0, data.expires_in - 30) * 1000;
+  return `Bearer ${cachedAccessToken}`;
 }
 
 async function request(path, { authorized = true, ...options } = {}) {
   const headers = new Headers(options.headers);
 
   if (authorized) {
-    headers.set("Authorization", `Bearer ${accessToken}`);
+    headers.set("Authorization", await getAccessToken());
   }
 
   if (options.body !== undefined) {
@@ -50,8 +82,73 @@ async function check(label, path, options, expectedStatus, validate) {
 }
 
 async function run() {
+  await check("Reject invalid client credentials", "/oauth/token", {
+    authorized: false,
+    method: "POST",
+    body: JSON.stringify({
+      client_id: "invalid-client",
+      client_secret: "invalid-secret",
+      grant_type: "client_credentials",
+      scope,
+    }),
+  }, 401, (data) => {
+    assert.equal(data.error, "invalid_client");
+  });
+
+  await check("Reject unsupported grant type", "/oauth/token", {
+    authorized: false,
+    method: "POST",
+    body: JSON.stringify({
+      client_id: process.env.CLIENT_ID,
+      client_secret: process.env.CLIENT_SECRET,
+      grant_type: "password",
+      scope,
+    }),
+  }, 400, (data) => {
+    assert.equal(data.error, "unsupported_grant_type");
+  });
+
+  await check("Reject invalid scope", "/oauth/token", {
+    authorized: false,
+    method: "POST",
+    body: JSON.stringify({
+      client_id: process.env.CLIENT_ID,
+      client_secret: process.env.CLIENT_SECRET,
+      grant_type: "client_credentials",
+      scope: "invalid.scope",
+    }),
+  }, 400, (data) => {
+    assert.equal(data.error, "invalid_scope");
+  });
+
+  await check("Keep legacy token route", "/auth/token", {
+    authorized: false,
+    method: "POST",
+    body: JSON.stringify({
+      client_id: process.env.CLIENT_ID,
+      client_secret: process.env.CLIENT_SECRET,
+      grant_type: "client_credentials",
+      scope,
+    }),
+  }, 200, (data) => {
+    assert.equal(data.token_type, "Bearer");
+    assert.equal(data.expires_in, 3600);
+    assert.ok(data.access_token);
+  });
+
+  await getAccessToken();
+  console.log("PASS Obtain access token");
+
   await check("Public health check", "/", { authorized: false }, 200);
   await check("Reject missing authorization", "/grabfood/menu", { authorized: false }, 401);
+  await check("Reject unknown access token", "/grabfood/menu", {
+    authorized: false,
+    headers: { Authorization: "Bearer unknown-token" },
+  }, 401);
+  await check("Reject malformed authorization", "/grabfood/menu", {
+    authorized: false,
+    headers: { Authorization: "Basic invalid-token" },
+  }, 401);
 
   const menu = await check("Read menu", "/grabfood/menu", undefined, 200, (data) => {
     assert.equal(data.success, true);

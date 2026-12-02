@@ -1,22 +1,70 @@
 // src/server.js
 import express from "express";
-import env from "dotenv";
+import "dotenv/config";
+import { timingSafeEqual } from "node:crypto";
 import { MENU_TABUH_NGOPI } from "./data/menu.js";
 import { dummyGrabOrders, buatPesananGrabResmi } from "./data/orders.js";
-import tokenManager from "./security/token-manager.js";
+import { isAccessTokenValid, issueAccessToken, OAUTH_SCOPE, TOKEN_TTL_SECONDS } from "./security/oauth.js";
 const app = express();
 const PORT = process.env.PORT || 3001;
-env.config();
 
 // Middleware agar Express bisa membaca data JSON
 app.use(express.json());
 
-const requireAuthorization = (req, res, next) => {
-  const accessToken = process.env.ACCESS_TOKEN;
+const safeEqual = (provided, configured) => {
+  if (typeof provided !== "string" || typeof configured !== "string") return false;
+  const providedBuffer = Buffer.from(provided);
+  const configuredBuffer = Buffer.from(configured);
+  return providedBuffer.length === configuredBuffer.length &&
+    timingSafeEqual(providedBuffer, configuredBuffer);
+};
 
-  if (!accessToken) {
+app.post(["/auth/token", "/oauth/token"], (req, res) => {
+  const { JWT_SECRET: jwtSecret, CLIENT_ID: clientId, CLIENT_SECRET: clientSecret } = process.env;
+  if (!jwtSecret || !clientId || !clientSecret) {
+    return res.status(500).json({ error: "server_error", error_description: "Konfigurasi autentikasi OAuth belum lengkap." });
+  }
+
+  const {
+    client_id: providedId,
+    client_secret: providedSecret,
+    grant_type: grantType,
+    scope,
+  } = req.body || {};
+  if (!safeEqual(providedId, clientId) || !safeEqual(providedSecret, clientSecret)) {
+    return res.status(401).json({
+      error: "invalid_client",
+      error_description: "Client credentials tidak valid.",
+    });
+  }
+
+  if (grantType !== "client_credentials") {
+    return res.status(400).json({
+      error: "unsupported_grant_type",
+      error_description: "grant_type harus bernilai client_credentials.",
+    });
+  }
+
+  if (scope !== OAUTH_SCOPE) {
+    return res.status(400).json({
+      error: "invalid_scope",
+      error_description: `scope harus bernilai ${OAUTH_SCOPE}.`,
+    });
+  }
+
+  return res.status(200).json({
+    access_token: issueAccessToken(clientId, jwtSecret),
+    token_type: "Bearer",
+    expires_in: TOKEN_TTL_SECONDS,
+  });
+});
+
+const requireAuthorization = (req, res, next) => {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
     return res.status(500).json({
-      message: "ACCESS_TOKEN belum dikonfigurasi di environment.",
+      error: "server_error",
+      error_description: "JWT_SECRET wajib dikonfigurasi di environment.",
     });
   }
 
@@ -27,11 +75,11 @@ const requireAuthorization = (req, res, next) => {
     scheme?.toLowerCase() !== "bearer" ||
     !token ||
     extraParts.length > 0 ||
-    !tokenManager.verifyAccessToken(token, accessToken)
+    !isAccessTokenValid(token, jwtSecret)
   ) {
     return res.status(401).json({
-      code: 401,
-      message: "Unauthorized. Gunakan Authorization: Bearer <access_token>.",
+      error: "invalid_token",
+      error_description: "Bearer access token tidak ada, tidak valid, atau kedaluwarsa.",
     });
   }
 

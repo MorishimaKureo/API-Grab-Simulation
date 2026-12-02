@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "generate-credentials": "node scripts/generate-client-credentials.js",
     "generate-token": "node src/security/generate-access-token.js",
     "test:api": "node scripts/test-api.js"
   },
