@@ -1,10 +1,10 @@
 // src/server.js
 import express from "express";
 import "dotenv/config";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { MENU_TABUH_NGOPI } from "./data/menu.js";
 import { dummyGrabOrders, buatPesananGrabResmi } from "./data/orders.js";
-import tokenManager from "./security/token-manager.js";
+import { isAccessTokenValid, issueAccessToken, OAUTH_SCOPE, TOKEN_TTL_SECONDS } from "./security/oauth.js";
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -19,51 +19,67 @@ const safeEqual = (provided, configured) => {
     timingSafeEqual(providedBuffer, configuredBuffer);
 };
 
-app.post("/auth/token", (req, res) => {
+app.post(["/auth/token", "/oauth/token"], (req, res) => {
   const { JWT_SECRET: jwtSecret, CLIENT_ID: clientId, CLIENT_SECRET: clientSecret } = process.env;
-  const apiKey = process.env.API_KEY;
-  if (!jwtSecret || !clientId || !clientSecret || !apiKey) {
-    return res.status(500).json({ message: "Konfigurasi JWT_SECRET, CLIENT_ID, CLIENT_SECRET, dan API_KEY wajib diatur." });
+  if (!jwtSecret || !clientId || !clientSecret) {
+    return res.status(500).json({ error: "server_error", error_description: "Konfigurasi autentikasi OAuth belum lengkap." });
   }
 
-  const { client_id: providedId, client_secret: providedSecret } = req.body || {};
+  const {
+    client_id: providedId,
+    client_secret: providedSecret,
+    grant_type: grantType,
+    scope,
+  } = req.body || {};
   if (!safeEqual(providedId, clientId) || !safeEqual(providedSecret, clientSecret)) {
-    return res.status(401).json({ code: 401, message: "Client credentials tidak valid." });
+    return res.status(401).json({
+      error: "invalid_client",
+      error_description: "Client credentials tidak valid.",
+    });
   }
 
-  const accessToken = tokenManager.generateAccessToken({ sub: clientId, jti: randomBytes(16).toString("hex") }, jwtSecret, "1h");
+  if (grantType !== "client_credentials") {
+    return res.status(400).json({
+      error: "unsupported_grant_type",
+      error_description: "grant_type harus bernilai client_credentials.",
+    });
+  }
+
+  if (scope !== OAUTH_SCOPE) {
+    return res.status(400).json({
+      error: "invalid_scope",
+      error_description: `scope harus bernilai ${OAUTH_SCOPE}.`,
+    });
+  }
+
   return res.status(200).json({
-    access_token: accessToken,
+    access_token: issueAccessToken(clientId, jwtSecret),
     token_type: "Bearer",
-    expires_in: 3600,
-    api_key: apiKey,
+    expires_in: TOKEN_TTL_SECONDS,
   });
 });
 
 const requireAuthorization = (req, res, next) => {
   const jwtSecret = process.env.JWT_SECRET;
-
-  const apiKey = process.env.API_KEY;
-  if (!jwtSecret || !apiKey) {
+  if (!jwtSecret) {
     return res.status(500).json({
-      message: "JWT_SECRET dan API_KEY wajib dikonfigurasi di environment.",
+      error: "server_error",
+      error_description: "JWT_SECRET wajib dikonfigurasi di environment.",
     });
   }
 
   const authorization = req.get("authorization") || "";
-  const providedApiKey = req.get("x-api-key") || "";
   const [scheme, token, ...extraParts] = authorization.trim().split(/\s+/);
 
   if (
     scheme?.toLowerCase() !== "bearer" ||
     !token ||
     extraParts.length > 0 ||
-    !safeEqual(providedApiKey, apiKey) ||
-    !tokenManager.verifyAccessToken(token, jwtSecret)
+    !isAccessTokenValid(token, jwtSecret)
   ) {
     return res.status(401).json({
-      code: 401,
-      message: "Unauthorized. Kirim JWT Bearer dan header x-api-key yang valid.",
+      error: "invalid_token",
+      error_description: "Bearer access token tidak ada, tidak valid, atau kedaluwarsa.",
     });
   }
 

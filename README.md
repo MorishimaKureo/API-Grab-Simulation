@@ -10,13 +10,21 @@ Pastikan Node.js dan npm sudah terpasang, lalu install dependency:
 npm install
 ```
 
-Buat `.env` dari `.env.example` jika file tersebut belum ada. Perintah `cp -n` tidak menimpa `.env` yang sudah ada. Ganti semua nilai contoh dengan nilai unik yang kuat. `JWT_SECRET` menandatangani JWT; `CLIENT_ID` dan `CLIENT_SECRET` mengautentikasi client ke endpoint token; `API_KEY` menjadi lapisan autentikasi kedua pada endpoint `/grabfood`. Jangan bagikan atau commit `.env`.
+Buat `.env` dari `.env.example` jika file tersebut belum ada. Perintah `cp -n` tidak menimpa `.env` yang sudah ada. Ganti semua nilai contoh dengan nilai unik yang kuat. `JWT_SECRET` menandatangani JWT; `CLIENT_ID` dan `CLIENT_SECRET` mengautentikasi client; `SCOPE` menentukan scope yang diterima dan default-nya `food.partner_api`. Jangan bagikan atau commit `.env`.
 
 ```bash
 cp -n .env.example .env
 ```
 
-Jalankan server. Client meminta JWT lewat `POST /auth/token`; token berlaku selama 1 jam.
+Generate pasangan kredensial baru dengan:
+
+```bash
+npm run generate-credentials
+```
+
+Salin nilai `CLIENT_ID` dan `CLIENT_SECRET` yang dicetak ke environment server dan client backend. Rotasi pasangan ini akan membuat pasangan lama tidak dapat meminta token lagi. Jangan masukkan `CLIENT_SECRET` ke frontend publik atau repository.
+
+Jalankan server. Client meminta OAuth access token lewat `POST /oauth/token`; token berlaku selama 1 jam.
 
 ## Menjalankan server
 
@@ -40,7 +48,7 @@ Di terminal lain, jalankan script pengujian:
 npm run test:api
 ```
 
-Script meminta JWT menggunakan `CLIENT_ID` dan `CLIENT_SECRET` dari `.env`, lalu menguji health check, authorization, menu, serta alur pembuatan, pembacaan, dan perubahan status pesanan. Untuk server di alamat lain, atur `API_BASE_URL`, misalnya:
+Script meminta dan menyimpan access token sementara di memori menggunakan `CLIENT_ID`, `CLIENT_SECRET`, dan `SCOPE` dari `.env`, lalu menguji validasi OAuth, authorization, menu, serta alur pembuatan, pembacaan, dan perubahan status pesanan. Untuk server di alamat lain, atur `API_BASE_URL`, misalnya:
 
 ```bash
 API_BASE_URL=http://localhost:3001 npm run test:api
@@ -50,34 +58,40 @@ Test membuat satu pesanan simulasi dan mengubah statusnya menjadi `PROCESSING`. 
 
 ## Autentikasi client
 
-Minta token dengan mengirim kredensial client ke endpoint publik berikut:
+Minta token dengan mengirim kredensial client ke endpoint publik berikut (`POST /auth/token` tetap tersedia sebagai alias):
 
 ```bash
-curl -X POST http://localhost:3001/auth/token \
+curl -X POST http://localhost:3001/oauth/token \
   -H "Content-Type: application/json" \
-  -d '{"client_id":"<CLIENT_ID>","client_secret":"<CLIENT_SECRET>"}'
+  -d '{"client_id":"<CLIENT_ID>","client_secret":"<CLIENT_SECRET>","grant_type":"client_credentials","scope":"food.partner_api"}'
 ```
 
-Respons berisi `access_token`, `token_type: "Bearer"`, `expires_in: 3600`, dan `api_key`. Simpan kredensial client dengan aman di aplikasi client; jangan pernah menaruhnya di kode frontend publik atau aplikasi mobile yang didistribusikan, karena secret di sana dapat diekstrak. Untuk client publik seperti itu, token perlu diminta oleh backend milik aplikasi.
+Respons OAuth berisi `access_token`, `token_type: "Bearer"`, dan `expires_in: 3600`. Kredensial client harus disimpan dengan aman di backend; jangan menaruhnya di frontend publik atau aplikasi mobile yang didistribusikan, karena secret di sana dapat diekstrak.
+
+Untuk meminta token dari client backend menggunakan kredensial pada `.env`, jalankan:
+
+```bash
+npm run generate-token
+```
+
+Perintah tersebut meminta token dari server lokal (atau `API_BASE_URL` jika disetel) dan mencetak header `Bearer` untuk dipakai pada request API.
 
 ## Authorization
 
-Semua endpoint `/grabfood` membutuhkan JWT dan API key. Kirim keduanya di header:
+Semua endpoint `/grabfood` membutuhkan access token. Kirim token di header:
 
 ```http
 Authorization: Bearer <ACCESS_TOKEN>
-x-api-key: <API_KEY>
 ```
 
 Contoh:
 
 ```bash
 curl -H "Authorization: Bearer <ACCESS_TOKEN>" \
-  -H "x-api-key: <API_KEY>" \
   http://localhost:3001/grabfood/menu
 ```
 
-Endpoint `GET /` dan `POST /auth/token` tidak membutuhkan JWT/API key. Kredensial client salah, JWT tidak valid, atau API key tidak cocok menghasilkan `401 Unauthorized`. Jika konfigurasi autentikasi belum lengkap, endpoint terkait mengembalikan `500`. JWT ditandatangani dengan HS256, berlaku satu jam, dan harus memiliki issuer serta audience yang sesuai.
+Endpoint `GET /` dan `POST /oauth/token` tidak membutuhkan access token. Kredensial client salah menghasilkan `401 invalid_client`; grant type atau scope yang salah menghasilkan error OAuth `400`. Token tidak dikenal atau kedaluwarsa menghasilkan `401 invalid_token`. Token JWT ditandatangani dengan HS256 dan memiliki issuer serta audience simulator.
 
 ## Daftar endpoint
 
@@ -86,7 +100,7 @@ Semua endpoint di bawah ini membutuhkan header authorization, kecuali `GET /`.
 | Method | Path | Keterangan |
 | --- | --- | --- |
 | `GET` | `/` | Health check server (publik). |
-| `POST` | `/auth/token` | Menukar client credentials dengan JWT dan API key. |
+| `POST` | `/oauth/token` | Menukar client credentials dengan OAuth access token. `/auth/token` tersedia sebagai alias. |
 | `GET` | `/grabfood/menu` | Mengambil daftar menu. |
 | `GET` | `/grabfood/orders` | Mengambil semua pesanan. |
 | `GET` | `/grabfood/orders?state=ACCEPTED` | Mengambil pesanan berdasarkan status. Parameter `status` juga dapat digunakan. |
@@ -102,7 +116,6 @@ Semua endpoint di bawah ini membutuhkan header authorization, kecuali `GET /`.
 ```bash
 curl -X POST http://localhost:3001/grabfood/orders/random \
   -H "Authorization: Bearer <ACCESS_TOKEN>" \
-  -H "x-api-key: <API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{"count": 2}'
 ```
@@ -114,7 +127,6 @@ Gunakan `orderState` atau `status`. Status yang didukung: `ACCEPTED`, `ALLOCATIN
 ```bash
 curl -X PATCH http://localhost:3001/grabfood/orders/<ORDER_ID>/status \
   -H "Authorization: Bearer <ACCESS_TOKEN>" \
-  -H "x-api-key: <API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{"orderState": "PROCESSING"}'
 ```
